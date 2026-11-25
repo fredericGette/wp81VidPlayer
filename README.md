@@ -1,6 +1,6 @@
 # wp81vidplayer
 
-Windows Phone 8.1 application playing a raw H.264 video stream received over TCP, e.g. the camera of another Lumia running [wp81vidcam](https://github.com/fredericGette/wp81vidcam).
+Windows Phone 8.1 application playing a raw H.264 video stream received over TCP, e.g. the camera of another Lumia running [wp81VidCam](https://github.com/fredericGette/wp81VidCam).
 
 ## Usage
 
