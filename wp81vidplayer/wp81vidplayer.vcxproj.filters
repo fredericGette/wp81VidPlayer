@@ -33,11 +33,19 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="H264Parser.cpp" />
     <ClCompile Include="StreamPlayer.cpp" />
+    <ClCompile Include="H264Decoder.cpp" />
+    <ClCompile Include="VideoConverter.cpp" />
+    <ClCompile Include="VideoEngine.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="H264Parser.h" />
     <ClInclude Include="StreamPlayer.h" />
+    <ClInclude Include="FrameMailbox.h" />
+    <ClInclude Include="H264Decoder.h" />
+    <ClInclude Include="VideoCommon.h" />
+    <ClInclude Include="VideoConverter.h" />
+    <ClInclude Include="VideoEngine.h" />
     <ClInclude Include="App.xaml.h" />
     <ClInclude Include="MainPage.xaml.h" />
   </ItemGroup>

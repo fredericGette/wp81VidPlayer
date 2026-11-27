@@ -27,13 +27,9 @@
             </StackPanel>
             <Border x:Name="VideoBorder" Grid.Row="1" Background="Black" Tapped="Video_Tapped">
                 <Grid>
-                    <MediaElement x:Name="VideoElement"
-                                  AutoPlay="True"
-                                  RealTimePlayback="True"
-                                  Stretch="Uniform"
-                                  CurrentStateChanged="VideoElement_CurrentStateChanged"
-                                  MediaFailed="VideoElement_MediaFailed"
-                                  MediaEnded="VideoElement_MediaEnded"/>
+                    <SwapChainPanel x:Name="VideoPanel"
+                                    SizeChanged="VideoPanel_SizeChanged"
+                                    CompositionScaleChanged="VideoPanel_CompositionScaleChanged"/>
                     <TextBlock x:Name="TextBlockOverlay" Text="" Margin="10" FontSize="14" Foreground="White" Opacity="0.8"
                                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
                 </Grid>
@@ -41,12 +37,12 @@
         </Grid>
         <StackPanel x:Name="PanelHelp" Margin="20,30,20,0" Visibility="Collapsed">
             <TextBlock HorizontalAlignment="Left" Text="wp81 VidPlayer" FontSize="36"/>
-            <TextBlock Text="Plays a raw H.264 video stream from a TCP server, e.g. the camera of another Lumia running wp81vidcam." Margin="0,20,0,0" TextWrapping="Wrap" Style="{ThemeResource BaseTextBlockStyle}"/>
+            <TextBlock Text="Plays a raw H.264 video stream from a TCP server, e.g. the camera of another Lumia running wp81vidcam, with the lowest latency: like ffplay -fflags nobuffer -flags low_delay -framedrop, each frame is decoded by the hardware as soon as it has arrived and the newest one is displayed at the next screen refresh." Margin="0,20,0,0" TextWrapping="Wrap" Style="{ThemeResource BaseTextBlockStyle}"/>
             <TextBlock Text="On the server: wp81vidcam.exe -p 5000" Margin="0,20,0,0" TextWrapping="Wrap" Style="{ThemeResource BaseTextBlockStyle}"/>
             <TextBlock Text="Enter the IP address of the server and its port, then press Connect. Both phones must be on the same Wi-Fi network." Margin="0,10,0,0" TextWrapping="Wrap" Style="{ThemeResource BaseTextBlockStyle}"/>
             <TextBlock Text="Tap the video to switch to full screen (rotate the phone for landscape). Back leaves full screen." Margin="0,10,0,0" TextWrapping="Wrap" Style="{ThemeResource BaseTextBlockStyle}"/>
             <TextBlock Text="The stream must be an H.264 elementary stream (Annex-B), sent to a client that sends nothing." Margin="0,10,0,0" TextWrapping="Wrap" Style="{ThemeResource BaseTextBlockStyle}"/>
-            <TextBlock Text="v1.0.0 - 2026 - fredget" Margin="0,40,0,0" Style="{ThemeResource BaseTextBlockStyle}"/>
+            <TextBlock Text="v1.2.0 - 2026 - fredget" Margin="0,40,0,0" Style="{ThemeResource BaseTextBlockStyle}"/>
         </StackPanel>
     </Grid>
 

@@ -1,16 +1,16 @@
 //
 // StreamPlayer.h
-// TCP client receiving a raw H.264 stream (wp81vidcam -p <port>) and feeding a MediaStreamSource
-// that a MediaElement plays with the hardware decoder of the phone.
+// TCP client receiving a raw H.264 stream (wp81vidcam -p <port>): each complete access unit is given at once to the
+// VideoEngine, which decodes it with the hardware decoder and displays the newest frame (like ffplay, low latency).
 //
 
 #pragma once
 
-#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include "H264Parser.h"
+#include "VideoEngine.h"
 
 namespace wp81vidplayer
 {
@@ -23,32 +23,24 @@ namespace wp81vidplayer
 		{
 			uint64_t bytesReceived;
 			uint32_t framesReceived;	// access units received
-			uint32_t framesDelivered;	// samples given to the MediaElement
-			uint32_t framesDropped;		// waiting for a keyframe, or late
-			int width;
+			int width;					// from the last SPS
 			int height;
-			int64_t lastTimestamp;		// of the last sample, 100-ns units
-			uint32_t queued;			// frames waiting for a sample request
-			bool requestPending;		// the MediaElement waits for a frame
+			int64_t maxGap;				// longest interval between two frames since the last GetStats, 100-ns units
+			uint32_t keepAwakeSent;		// keep-awake datagrams sent
+			uint32_t keepAwakeFailed;	// keep-awake datagrams that couldn't be sent
 		};
 
-		// The callbacks are called on a thread pool thread: marshal them to the UI thread.
-		// ready: the MediaStreamSource to give to MediaElement::SetMediaStreamSource (once, at the first keyframe)
+		// Called on a thread pool thread: marshal it to the UI thread.
 		// stopped: the connection ended (error or server gone), not called after Stop()
-		typedef std::function<void(Windows::Media::Core::MediaStreamSource^ source, int width, int height)> ReadyCallback;
 		typedef std::function<void(Platform::String^ reason)> StoppedCallback;
 
-		StreamPlayer(ReadyCallback ready, StoppedCallback stopped);
+		StreamPlayer(std::shared_ptr<VideoEngine> engine, StoppedCallback stopped);
 		~StreamPlayer();
 
 		// Connects to the server and starts receiving. Call once.
 		void Start(Platform::String^ host, Platform::String^ port);
-		// Closes the connection and ends the media stream.
+		// Closes the connection.
 		void Stop();
-
-		// Synchronizes the timestamps of the samples with the presentation clock of the MediaElement:
-		// call it with MediaElement::Position when it starts playing, and then periodically.
-		void SyncClock(Windows::Foundation::TimeSpan position);
 
 		Stats GetStats();
 
@@ -56,32 +48,29 @@ namespace wp81vidplayer
 		void ReadLoop();
 		void OnAccessUnit(H264AccessUnit &au);
 		void Shutdown(Platform::String^ reason, bool notify);
-		void OnSampleRequested(Windows::Media::Core::MediaStreamSource^ sender,
-			Windows::Media::Core::MediaStreamSourceSampleRequestedEventArgs^ args);
-		Windows::Media::Core::MediaStreamSample^ MakeSample(H264AccessUnit &au);
-		Windows::Media::Core::MediaStreamSource^ CreateSource(int width, int height);
+		void StartKeepAwake(Windows::Networking::HostName^ host);
+		void SendKeepAwake();
 		static int64_t Now(); // 100-ns units
 
-		ReadyCallback _ready;
+		std::shared_ptr<VideoEngine> _engine;
+		unsigned int _stream;	// id of the stream in the engine
 		StoppedCallback _stopped;
 
 		Windows::Networking::Sockets::StreamSocket^ _socket;
 		Windows::Storage::Streams::DataReader^ _reader;
-		Windows::Media::Core::MediaStreamSource^ _source;
 		H264Parser _parser;		// used only by the read loop
 
 		std::mutex _lock;		// protects the members below
 		bool _isStopped;
-		std::deque<H264AccessUnit> _queue;
-		Windows::Media::Core::MediaStreamSourceSampleRequest^ _pendingRequest;
-		Windows::Media::Core::MediaStreamSourceSampleRequestDeferral^ _pendingDeferral;
-		bool _waitKeyframe;
+		int64_t _lastArrival;	// Now() when the last access unit arrived, 0 before the first
+		int64_t _maxGap;		// longest interval between two access units since the last GetStats
 
-		// Timestamps: before the MediaElement plays, 1 ms apart; then base + elapsed time
-		bool _clockSynced;
-		int64_t _clockBaseTs;	// timestamp at _clockBaseQpc
-		int64_t _clockBaseQpc;	// Now() when the clock was synchronized
-		int64_t _lastTs;		// timestamp of the last sample (strictly increasing)
+		// Keep-awake: small UDP datagrams sent to the server, so that the Wi-Fi of the phone stays out of
+		// power saving (the access point holds the frames for a sleeping phone, and delivers them in bursts)
+		Windows::Networking::Sockets::DatagramSocket^ _keepAwakeSocket;
+		Windows::Storage::Streams::DataWriter^ _keepAwakeWriter;
+		Windows::System::Threading::ThreadPoolTimer^ _keepAwakeTimer;
+		bool _keepAwakePending;	// a datagram is being sent
 
 		Stats _stats;
 	};

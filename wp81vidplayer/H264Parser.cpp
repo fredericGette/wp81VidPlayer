@@ -56,6 +56,18 @@ void H264Parser::Push(const uint8_t *data, size_t size)
 	}
 	_scanPos = i;
 
+	// The NAL unit after the last start code is not complete yet, but its header already tells whether it begins
+	// a new access unit: then the current one is complete, emit it now instead of when this NAL unit ends.
+	// wp81vidcam sends the delimiter (AUD) of the next frame right after each frame: no wait for the next frame.
+	if (_auHasVcl && _nalStart != NO_NAL && _nalStart < n && (b[_nalStart] & 0x80) == 0)
+	{
+		int type = b[_nalStart] & 0x1F;
+		if (type == NAL_AUD || type == NAL_SEI || type == NAL_SPS || type == NAL_PPS || (type >= 14 && type <= 18))
+		{
+			EndAccessUnit();
+		}
+	}
+
 	// Forget the bytes already handled: keep the current NAL unit (or the last bytes, which can be
 	// the beginning of a start code).
 	size_t keep = (_nalStart != NO_NAL) ? _nalStart : _scanPos;

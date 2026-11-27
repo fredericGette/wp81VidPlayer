@@ -25,15 +25,13 @@ namespace wp81vidplayer
 	private:
 		void AppBarButton_Click(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
 		void Video_Tapped(Platform::Object^ sender, Windows::UI::Xaml::Input::TappedRoutedEventArgs^ e);
-		void VideoElement_CurrentStateChanged(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
-		void VideoElement_MediaFailed(Platform::Object^ sender, Windows::UI::Xaml::ExceptionRoutedEventArgs^ e);
-		void VideoElement_MediaEnded(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
+		void VideoPanel_SizeChanged(Platform::Object^ sender, Windows::UI::Xaml::SizeChangedEventArgs^ e);
+		void VideoPanel_CompositionScaleChanged(Windows::UI::Xaml::Controls::SwapChainPanel^ sender, Platform::Object^ args);
 		void StatsTimer_Tick(Platform::Object^ sender, Platform::Object^ e);
 		void App_Suspending(Platform::Object^ sender, Windows::ApplicationModel::SuspendingEventArgs^ e);
 
 		void Connect();
 		void Disconnect(Platform::String^ status);
-		void OnPlayerReady(unsigned int generation, Windows::Media::Core::MediaStreamSource^ source, int width, int height);
 		void OnPlayerStopped(unsigned int generation, Platform::String^ reason);
 		void SetFullScreen(bool fullScreen);
 		void UpdateAppBar();
@@ -42,9 +40,14 @@ namespace wp81vidplayer
 		void StateHelp();
 		bool IsStateMain();
 
+		void UpdatePanelSize();
+
+		std::shared_ptr<VideoEngine> _engine;	// hardware decoder and rendering in VideoPanel, for the whole run
+		Platform::String^ _engineError;		// why _engine is null
 		std::shared_ptr<StreamPlayer> _player;
 		unsigned int _generation;		// identifies the current player in its callbacks
 		StreamPlayer::Stats _lastStats;
+		uint64_t _statsStart;			// GetTickCount64 of the last statistics
 		Windows::UI::Xaml::DispatcherTimer^ _statsTimer;
 		Windows::System::Display::DisplayRequest^ _displayRequest;
 		bool _displayRequested;

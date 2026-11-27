@@ -12,7 +12,6 @@ using namespace Platform;
 using namespace Windows::ApplicationModel;
 using namespace Windows::Foundation;
 using namespace Windows::Foundation::Collections;
-using namespace Windows::Media::Core;
 using namespace Windows::Storage;
 using namespace Windows::System::Display;
 using namespace Windows::UI::Core;
@@ -39,15 +38,37 @@ namespace
 		size_t last = w.find_last_not_of(L" \t\r\n");
 		return ref new String(w.substr(first, last - first + 1).c_str());
 	}
+
+	String^ ToPlatformString(const char* s)
+	{
+		std::wstring w;
+		while (*s) w += (wchar_t)(unsigned char)*s++;
+		return ref new String(w.c_str());
+	}
 }
 
 MainPage::MainPage() :
 	_generation(0),
+	_statsStart(0),
 	_displayRequested(false),
 	_fullScreen(false)
 {
 	InitializeComponent();
 	memset(&_lastStats, 0, sizeof(_lastStats));
+
+	// Hardware decoder and rendering in the SwapChainPanel, created once (the decoder is flushed between two streams)
+	_engine = std::make_shared<VideoEngine>();
+	if (_engine->Initialize() && _engine->AttachPanel(reinterpret_cast<IUnknown*>(VideoPanel)))
+	{
+		UpdatePanelSize();
+	}
+	else
+	{
+		_engineError = ref new String(L"Video not available: ") + ToPlatformString(_engine->Error());
+		Debug("%s\n", _engine->Error());
+		_engine.reset();
+		TextBlockStatus->Text = _engineError;
+	}
 
 	_displayRequest = ref new DisplayRequest();
 
@@ -100,7 +121,7 @@ void wp81vidplayer::Debug(const char* format, ...)
 	va_list args;
 	va_start(args, format);
 
-	char buffer[100];
+	char buffer[256];
 	vsnprintf_s(buffer, sizeof(buffer), _TRUNCATE, format, args);
 
 	OutputDebugStringA(buffer);
@@ -156,6 +177,11 @@ void wp81vidplayer::MainPage::Connect()
 		TextBlockStatus->Text = "Enter the address of the server.";
 		return;
 	}
+	if (!_engine)
+	{
+		TextBlockStatus->Text = _engineError;
+		return;
+	}
 	if (portNumber <= 0 || portNumber > 65535)
 	{
 		TextBlockStatus->Text = "Enter a port between 1 and 65535.";
@@ -170,18 +196,10 @@ void wp81vidplayer::MainPage::Connect()
 
 	Disconnect("");
 
-	// The callbacks come from the network/media threads: back to the UI thread, and ignore an old player.
+	// The callback comes from a network thread: back to the UI thread, and ignore an old player.
 	unsigned int generation = ++_generation;
 	CoreDispatcher^ dispatcher = Dispatcher;
 	WeakReference weakPage(this);
-	StreamPlayer::ReadyCallback ready = [dispatcher, weakPage, generation](MediaStreamSource^ source, int width, int height)
-	{
-		dispatcher->RunAsync(CoreDispatcherPriority::Normal, ref new DispatchedHandler([weakPage, generation, source, width, height]()
-		{
-			MainPage^ page = weakPage.Resolve<MainPage>();
-			if (page != nullptr) page->OnPlayerReady(generation, source, width, height);
-		}));
-	};
 	StreamPlayer::StoppedCallback stopped = [dispatcher, weakPage, generation](String^ reason)
 	{
 		dispatcher->RunAsync(CoreDispatcherPriority::Normal, ref new DispatchedHandler([weakPage, generation, reason]()
@@ -192,7 +210,8 @@ void wp81vidplayer::MainPage::Connect()
 	};
 
 	memset(&_lastStats, 0, sizeof(_lastStats));
-	_player = std::make_shared<StreamPlayer>(ready, stopped);
+	_statsStart = GetTickCount64();
+	_player = std::make_shared<StreamPlayer>(_engine, stopped);
 	TextBlockStatus->Text = ref new String(L"Connecting to ") + host + L":" + port + L"...";
 	TextBlockOverlay->Text = "";
 	_player->Start(host, port);
@@ -216,8 +235,7 @@ void wp81vidplayer::MainPage::Disconnect(String^ status)
 	}
 	_generation++;
 	_statsTimer->Stop();
-	VideoElement->Stop();
-	VideoElement->Source = nullptr;
+	if (_engine) _engine->EndStream(); // black screen
 	if (_displayRequested)
 	{
 		_displayRequest->RequestRelease();
@@ -229,72 +247,44 @@ void wp81vidplayer::MainPage::Disconnect(String^ status)
 	UpdateAppBar();
 }
 
-void wp81vidplayer::MainPage::OnPlayerReady(unsigned int generation, MediaStreamSource^ source, int width, int height)
-{
-	if (generation != _generation || !_player) return;
-	wchar_t text[64];
-	swprintf_s(text, L"%dx%d, starting...", width, height);
-	TextBlockStatus->Text = ref new String(text);
-	VideoElement->SetMediaStreamSource(source);
-}
-
 void wp81vidplayer::MainPage::OnPlayerStopped(unsigned int generation, String^ reason)
 {
 	if (generation != _generation) return;
 	Disconnect(Trim(reason));
 }
 
-void wp81vidplayer::MainPage::VideoElement_CurrentStateChanged(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e)
-{
-	Debug("MediaElement state %d\n", (int)VideoElement->CurrentState);
-	if (VideoElement->CurrentState == MediaElementState::Playing && _player)
-	{
-		// The presentation clock starts: timestamp the next frames on it
-		_player->SyncClock(VideoElement->Position);
-	}
-}
-
-void wp81vidplayer::MainPage::VideoElement_MediaFailed(Platform::Object^ sender, Windows::UI::Xaml::ExceptionRoutedEventArgs^ e)
-{
-	DebugString(L"MediaFailed: ", e->ErrorMessage);
-	if (!_player) return;
-	Disconnect(ref new String(L"Playback error: ") + e->ErrorMessage);
-}
-
-void wp81vidplayer::MainPage::VideoElement_MediaEnded(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e)
-{
-	Debug("MediaEnded\n");
-	if (!_player) return;
-	Disconnect("The video stream ended");
-}
-
 void wp81vidplayer::MainPage::StatsTimer_Tick(Platform::Object^ sender, Platform::Object^ e)
 {
-	if (!_player) return;
+	if (!_player || !_engine) return;
 
 	StreamPlayer::Stats stats = _player->GetStats();
-	Debug("rx %u dlv %u drop %u q %u pend %d ts %d pos %d st %d\n",
-		stats.framesReceived, stats.framesDelivered, stats.framesDropped, stats.queued, (int)stats.requestPending,
-		(int)(stats.lastTimestamp / 10000), (int)(VideoElement->Position.Duration / 10000), (int)VideoElement->CurrentState);
-	if (VideoElement->CurrentState == MediaElementState::Playing)
-	{
-		_player->SyncClock(VideoElement->Position);
-	}
+	VideoEngine::Stats video = _engine->TakeStats();
+	uint64_t now = GetTickCount64();
+	double seconds = (now - _statsStart) / 1000.0;
+	if (seconds <= 0) seconds = 1;
+	_statsStart = now;
+	unsigned int kbps = (unsigned int)((stats.bytesReceived - _lastStats.bytesReceived) * 8 / 1000 / seconds);
 
-	wchar_t text[128];
+	Debug("in %u skip %u dec %u shown %u drop %u | %u kbit/s | decode %.1f/%.1f ms | screen %.1f/%.1f ms | gap %d ms | ka %u/%u\n",
+		video.received, video.skipped, video.decoded, video.shown, video.dropped, kbps,
+		video.decodeAvgMs, video.decodeMaxMs, video.screenAvgMs, video.screenMaxMs,
+		(int)(stats.maxGap / 10000), stats.keepAwakeSent, stats.keepAwakeFailed);
+
+	wchar_t text[200];
 	if (stats.framesReceived == 0)
 	{
 		swprintf_s(text, L"Connected, waiting for the video (%u KB received)", (unsigned int)(stats.bytesReceived / 1024));
 	}
+	else if (video.videoWidth == 0)
+	{
+		swprintf_s(text, L"%dx%d, waiting for a keyframe...", stats.width, stats.height);
+	}
 	else
 	{
-		unsigned int fps = stats.framesDelivered - _lastStats.framesDelivered;
-		unsigned int kbps = (unsigned int)((stats.bytesReceived - _lastStats.bytesReceived) * 8 / 1000);
-		int len = swprintf_s(text, L"%dx%d - %u fps - %u kbit/s", stats.width, stats.height, fps, kbps);
-		if (stats.framesDropped > 0 && len > 0)
-		{
-			swprintf_s(text + len, _countof(text) - len, L" - %u dropped", stats.framesDropped);
-		}
+		// shown: frames displayed; dropped: decoded but replaced by a newer frame before the next screen refresh
+		swprintf_s(text, L"%ux%u - %.0f fps - %u kbit/s - %u dropped\ndecode %.0f ms - to screen %.0f ms (max %.0f)",
+			video.videoWidth, video.videoHeight, video.shown / seconds, kbps, video.dropped,
+			video.decodeAvgMs, video.screenAvgMs, video.screenMaxMs);
 	}
 	_lastStats = stats;
 	TextBlockStatus->Text = ref new String(text);
@@ -307,10 +297,29 @@ void wp81vidplayer::MainPage::App_Suspending(Platform::Object^ sender, Windows::
 	{
 		Disconnect("Disconnected (the application was suspended)");
 	}
+	if (_engine) _engine->Trim();
 }
 
 ////////////////////////////////////
 // Display
+
+void wp81vidplayer::MainPage::VideoPanel_SizeChanged(Platform::Object^ sender, Windows::UI::Xaml::SizeChangedEventArgs^ e)
+{
+	UpdatePanelSize();
+}
+
+void wp81vidplayer::MainPage::VideoPanel_CompositionScaleChanged(SwapChainPanel^ sender, Platform::Object^ args)
+{
+	UpdatePanelSize();
+}
+
+// The swap chain follows the size of the panel, in physical pixels (full screen, rotation)
+void wp81vidplayer::MainPage::UpdatePanelSize()
+{
+	if (!_engine) return;
+	_engine->SetPanelSize((float)VideoPanel->ActualWidth, (float)VideoPanel->ActualHeight,
+		VideoPanel->CompositionScaleX, VideoPanel->CompositionScaleY);
+}
 
 void wp81vidplayer::MainPage::SetFullScreen(bool fullScreen)
 {
